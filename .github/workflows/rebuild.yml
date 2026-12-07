@@ -1,0 +1,114 @@
+# Builds the title index from the MusicBrainz canonical dump and publishes it to this repository's GitHub Pages site.
+# GitHub Pages replaces the whole site when a deploy finishes, so a run that fails before the deploy step leaves the
+# previous index being served.
+name: rebuild-title-index
+
+on:
+  schedule:
+    - cron: '23 5 6 * *'
+  workflow_dispatch:
+    inputs:
+      dump:
+        description: 'Dump folder name to build from (empty: the newest)'
+        required: false
+
+concurrency:
+  group: title-index
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UA: 'Songspell/0.1 ( ${{ vars.MB_CONTACT }} )'
+  BASE: https://data.metabrainz.org/pub/musicbrainz/canonical_data
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          # The app's own src/match/text.ts turns titles into keys, so the index and the app can not disagree on spelling.
+          repository: ${{ vars.APP_REPO }}
+          ref: ${{ vars.APP_REF || 'rewrite-typescript' }}
+          path: app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check the scripts
+        run: node --test scripts/layout.test.mjs
+
+      - name: Pick the dump
+        id: pick
+        env:
+          DUMP: ${{ inputs.dump }}
+        run: |
+          D="$DUMP"
+          if [ -z "$D" ]; then
+            D=$(curl -fsS -A "$UA" "$BASE/" | grep -o 'musicbrainz-canonical-dump-[0-9]*-[0-9]*' | sort -u | tail -1)
+          fi
+          test -n "$D"
+          echo "dump=$D" >> "$GITHUB_OUTPUT"
+
+      - name: Download the dump
+        run: |
+          mkdir -p work
+          cd work
+          D=${{ steps.pick.outputs.dump }}
+          curl -fsS -A "$UA" -O "$BASE/$D/$D.tar.zst"
+          curl -fsS -A "$UA" -O "$BASE/$D/$D.tar.zst.sha256"
+          sha256sum -c "$D.tar.zst.sha256"
+
+      - name: Count redirects and partition titles
+        run: |
+          cd work
+          T=${{ steps.pick.outputs.dump }}.tar.zst
+          B="node --experimental-strip-types --max-old-space-size=8000 ../scripts/build.mjs"
+          zstd -dc "$T" | tar -xOf - --wildcards '*/canonical_recording_redirect.csv' | STDIN=1 $B counts - ../app ../out
+          zstd -dc "$T" | tar -xOf - --wildcards '*/canonical_musicbrainz_data.csv' | STDIN=1 $B part - ../app ../out 0 1
+          rm "$T"
+
+      - name: Merge titles
+        run: |
+          B="node --experimental-strip-types --max-old-space-size=8000 scripts/build.mjs"
+          for i in 0 1 2 3; do $B agg - app out $i 4 & done
+          wait
+          $B merge - app out
+          rm -rf out/parts
+
+      - name: Cut shards
+        run: |
+          B="node --max-old-space-size=4000 scripts/shard.mjs"
+          rm -rf site
+          mkdir -p site
+          for i in 0 1 2 3; do PART_I=$i PART_K=4 $B out/agg.tsv site 8000 1 & done
+          wait
+          node scripts/shard-finish.mjs site 8000 1 4 out/build-meta.json
+          cp out/build-meta.json site/build-meta.json
+
+      - name: Fetch the last build's numbers
+        run: curl -fsS "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/build-meta.json" -o previous-build-meta.json || true
+
+      - name: Gate
+        run: node scripts/gate.mjs site out/build-meta.json previous-build-meta.json
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
