@@ -1,0 +1,135 @@
+# Builds the title index from the MusicBrainz canonical dump and publishes it to GitHub Pages. Pages replaces the site
+# only when the deploy job finishes, so a run that fails earlier leaves the previous index online.
+name: rebuild-title-index
+
+on:
+  schedule:
+    # 08:17 UTC is 09:17 in Berlin in winter and 10:17 in summer. The dump appears around the 3rd. The minute is off
+    # the top of the hour, when scheduled runs are most often delayed or dropped.
+    - cron: '17 8 5 * *'
+  workflow_dispatch:
+    inputs:
+      dump:
+        description: Dump folder to build from (empty for the newest)
+        required: false
+
+concurrency:
+  group: title-index
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  USER_AGENT: 'Songspell/0.1 ( ${{ secrets.MB_CONTACT }} )'
+  DUMPS_URL: https://data.metabrainz.org/pub/musicbrainz/canonical_data
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # A schedule in a public repository is switched off after 60 days without repository activity. Enabling the workflow
+  # again resets that clock, so the monthly run keeps itself alive.
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/rebuild.yml/enable"
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the index scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The index keys titles with the app's own src/match/text.ts, so the two cannot disagree on spelling.
+          repository: ${{ vars.APP_REPO }}
+          ref: ${{ vars.APP_REF || 'main' }}
+          path: app
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the dev tools
+        run: npm ci
+
+      - name: Type-check the scripts
+        run: npm run typecheck
+
+      - name: Test the scripts
+        run: npm test
+
+      - name: Pick the dump
+        env:
+          REQUESTED: ${{ inputs.dump }}
+        run: |
+          dump=$REQUESTED
+          if [ -z "$dump" ]; then
+            dump=$(curl -fsS -A "$USER_AGENT" "$DUMPS_URL/" | grep -o 'musicbrainz-canonical-dump-[0-9]*-[0-9]*' | sort -u | tail -1)
+          fi
+          test -n "$dump"
+          echo "DUMP=$dump" >> "$GITHUB_ENV"
+
+      - name: Download the dump and check its checksum
+        run: |
+          mkdir -p work
+          cd work
+          curl -fsS -A "$USER_AGENT" -O "$DUMPS_URL/$DUMP/$DUMP.tar.zst"
+          curl -fsS -A "$USER_AGENT" -O "$DUMPS_URL/$DUMP/$DUMP.tar.zst.sha256"
+          # The .sha256 file holds the bare hash, with no file name and no newline.
+          echo "$(tr -d '[:space:]' < "$DUMP.tar.zst.sha256")  $DUMP.tar.zst" | sha256sum -c -
+
+      - name: Build the index
+        run: node scripts/build.ts "work/$DUMP.tar.zst" app
+
+      - name: Fetch the live index's build numbers
+        run: |
+          # A 404 means no index is online yet. Any other failure stops the run, so the shrink check cannot be skipped
+          # by accident.
+          url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/build-meta.json"
+          status=$(curl -sS -o previous-build-meta.json -w '%{http_code}' "$url")
+          case "$status" in
+            200) ;;
+            404) rm previous-build-meta.json ;;
+            *) echo "$url answered $status" >&2; exit 1 ;;
+          esac
+
+      - name: Gate the new index
+        run: node scripts/gate.ts site previous-build-meta.json
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

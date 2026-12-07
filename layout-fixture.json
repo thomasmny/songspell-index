@@ -1,0 +1,100 @@
+{
+  "manifest": {
+    "shards": 8000,
+    "bySecond": {
+      "i": 3,
+      "love": 5,
+      "constructor": 2
+    },
+    "byThird": {
+      "i love": 4,
+      "love me": 2
+    }
+  },
+  "cases": [
+    {
+      "first": "hello",
+      "second": "world",
+      "third": "again",
+      "id": "s/7723"
+    },
+    {
+      "first": "hello",
+      "second": "",
+      "third": "",
+      "id": "s/7723"
+    },
+    {
+      "first": "i",
+      "second": "love",
+      "third": "you",
+      "id": "g/16v3998-0"
+    },
+    {
+      "first": "i",
+      "second": "love",
+      "third": "",
+      "id": "g/16v3998-1"
+    },
+    {
+      "first": "i",
+      "second": "am",
+      "third": "here",
+      "id": "h/1thtbr8-1"
+    },
+    {
+      "first": "i",
+      "second": "",
+      "third": "",
+      "id": "h/1thtbr8-1"
+    },
+    {
+      "first": "love",
+      "second": "me",
+      "third": "tender",
+      "id": "g/jplz25-1"
+    },
+    {
+      "first": "love",
+      "second": "me",
+      "third": "",
+      "id": "g/jplz25-1"
+    },
+    {
+      "first": "love",
+      "second": "story",
+      "third": "of",
+      "id": "h/1n553o1-4"
+    },
+    {
+      "first": "constructor",
+      "second": "works",
+      "third": "too",
+      "id": "h/1v8x8wf-1"
+    },
+    {
+      "first": "constructor",
+      "second": "",
+      "third": "",
+      "id": "h/1v8x8wf-1"
+    },
+    {
+      "first": "toString",
+      "second": "is",
+      "third": "a",
+      "id": "s/453"
+    },
+    {
+      "first": "über",
+      "second": "alles",
+      "third": "",
+      "id": "s/3320"
+    },
+    {
+      "first": "日本",
+      "second": "語",
+      "third": "の",
+      "id": "s/7396"
+    }
+  ]
+}

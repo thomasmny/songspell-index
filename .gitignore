@@ -1,0 +1,5 @@
+node_modules/
+work/
+out/
+site/
+previous-build-meta.json
